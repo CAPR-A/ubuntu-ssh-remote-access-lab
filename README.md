@@ -2,92 +2,141 @@
 
 ### Project Overview
 
-This lab sets up secure remote administration of an **Ubuntu Server 22.04** VM, hosted in **VMware Workstation** on a Windows 11 laptop, from a separate **Windows 11 Pro** desktop on a private LAN. Completed May 2026.
+This lab builds an **Ubuntu Server 26.04 LTS** VM in **VMware Workstation** on a Windows 11 laptop and establishes SSH access to it from a separate **Windows 11 Pro** desktop over a private LAN. Completed May 2026.
 
 📄 [**Full lab report (PDF)**](https://acrobat.adobe.com/id/urn:aaid:sc:US:be759f0c-bedf-4c82-9232-d39c84abf90c)
 
+```
+Windows 11 desktop 192.168.1.168
+      |  SSH to port 2222
+      v
+Windows 11 laptop 192.168.1.205   (firewall: TCP 2222, Private profile)
+      |  VMware NAT: 2222 -> 22
+      v
+Ubuntu Server VM 192.168.219.129  (sshd on port 22)
+```
+
 ### Goals
 
-1. Deploy an Ubuntu Server VM.
+1. Deploy and configure an Ubuntu Server VM.
 2. Establish SSH access from a second computer.
 3. Forward SSH traffic through VMware NAT.
 4. Resolve port, firewall and network profile issues.
-5. Scope firewall rules to protect the host.
+5. Limit firewall rules to the Private profile.
 
 ### Task Summary
 
-* **Task 1: Test SSH and Find the Port Conflict.** Port 22 was already in use on the host.
+* **Task 1: Create the Virtual Machine.** 50 GB disk, 4 GB RAM, 2 CPU cores, NAT networking.
 
-* **Task 2: Configure NAT Port Forwarding.** Host port 2222 forwarded to VM port 22.
+* **Task 2: Install Ubuntu Server.** LVM storage layout with OpenSSH enabled during setup.
 
-* **Task 3: Create the Firewall Rule.** Inbound TCP 2222 allowed.
+* **Task 3: Update the System and Install Tailscale.** Packages upgraded and Tailscale installed for future remote access.
 
-* **Task 4: Fix the Network Profile.** Network was misclassified as Public.
+* **Task 4: Verify the SSH Service.** sshd active and listening on port 22.
 
-* **Task 5: Allow Ping and Verify SSH.** ICMPv4 allowed and SSH connection confirmed.
+* **Task 5: Troubleshoot the Connection.** Direct access timed out and port 22 on the host was in use.
+
+* **Task 6: Configure NAT Port Forwarding.** Corrected the rule to forward host port 2222 to VM port 22.
+
+* **Task 7: Configure the Firewall and Network Profile.** Allowed TCP 2222 and ICMPv4 on private networks only.
+
+* **Task 8: Verify SSH Access.** Connected from the desktop with PuTTY.
 
 ---
 
 ### Step-by-Step
 
-### Task 1: Test SSH and Find the Port Conflict
+### Task 1: Create the Virtual Machine
 
-1. SSH from the desktop to the VM's NAT address `192.168.219.129` timed out, because the desktop had to target the laptop's LAN IP.
-2. Port usage on the laptop was checked:
+Created a new VM in `VMware Workstation Pro 25H2` from the Ubuntu Server ISO.
+
+![Figure 1: New virtual machine wizard](images/Figure01_New_virtual_machine_wizard.png)
+
+![Figure 2: VM hardware summary](images/Figure02_VM_hardware_summary.png)
+
+### Task 2: Install Ubuntu Server
+
+Installed Ubuntu Server using the whole disk with an `LVM` group, and selected the OpenSSH server.
+
+![Figure 3: Storage configuration](images/Figure03_Storage_configuration.png)
+
+![Figure 4: OpenSSH server selected](images/Figure04_OpenSSH_server_selected.png)
+
+![Figure 5: Kernel version and network interface](images/Figure05_Kernel_version_and_network_interface.png)
+
+### Task 3: Update the System and Install Tailscale
+
+```bash
+sudo apt update
+sudo apt dist-upgrade
+curl -fsSL https://tailscale.com/install.sh | sh
+```
+
+Tailscale was installed as groundwork for access that does not depend on NAT forwarding.
+
+![Figure 6: System update](images/Figure06_System_update.png)
+
+![Figure 7: Tailscale installation](images/Figure07_Tailscale_installation.png)
+
+### Task 4: Verify the SSH Service
+
+```bash
+sudo systemctl status ssh
+ss -tlnp | grep 22
+```
+
+![Figure 8: NAT network and SSH service status](images/Figure08_NAT_network_and_SSH_service_status.png)
+
+### Task 5: Troubleshoot the Connection
+
+The desktop could not reach the VM's NAT address. On the laptop, `netstat` and `Get-Process` showed `vmnat`, VMware's NAT service, listening on port 22.
 
 ```powershell
 netstat -ano | findstr :22
+Get-Process -Id 5144
 ```
 
-3. Windows OpenSSH Server was already listening on port 22.
+![Figure 9: Ping timeout and port 22 owner](images/Figure09_Ping_timeout_and_port_22_owner.png)
 
-### Task 2: Configure NAT Port Forwarding
+### Task 6: Configure NAT Port Forwarding
 
-1. In `VMware Virtual Network Editor`, open `vmnet8` → `NAT Settings` → `Port Forwarding`.
-2. Add the rule: Host port `2222` → VM `192.168.219.129`, port `22` (TCP).
-3. An initial mistake set the VM port to `2222`, which was corrected to `22`.
+In `Virtual Network Editor` → `VMnet8` → `NAT Settings`, the first rule sent host port 22 to VM port 2222, where nothing was listening.
 
-### Task 3: Create the Firewall Rule
+![Figure 10: Incorrect forwarding rule](images/Figure10_Incorrect_forwarding_rule.png)
 
-1. Port 2222 was blocked by Windows Defender Firewall, so an inbound rule was added:
+The corrected rule forwards host port `2222` to `192.168.219.129` port `22`.
 
-```powershell
-New-NetFirewallRule -DisplayName "VMware SSH Forwarding 2222" -Direction Inbound -Protocol TCP -LocalPort 2222 -Action Allow -Profile Private
-```
+![Figure 11: Corrected forwarding rule](images/Figure11_Corrected_forwarding_rule.png)
 
-### Task 4: Fix the Network Profile
+### Task 7: Configure the Firewall and Network Profile
 
-1. `Get-NetConnectionProfile` showed the network as `Public`, so Private-profile rules did not apply.
-2. Group Policy blocked `Set-NetConnectionProfile`.
-3. The profile's `Category` value was set to `1` (Private) under:
+Created an inbound rule for TCP `2222`, limited to the Private profile.
 
-```
-HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles\{GUID}
-```
+![Figure 12: Rule limited to Private profile](images/Figure12_Rule_limited_to_Private_profile.png)
 
-This was my own lab machine. On a managed work device, the change would need approval.
+Ping still failed because the network was classified as `Public`. Group Policy blocked `Set-NetConnectionProfile`, so I changed the profile in Windows Settings.
 
-### Task 5: Allow Ping and Verify SSH
+![Figure 13: Public network profile and Group Policy error](images/Figure13_Public_network_profile_and_Group_Policy_error.png)
 
-1. An ICMPv4 rule was added on both Windows devices:
+Added inbound `ICMPv4` rules on both computers, also limited to the Private profile.
 
-```powershell
-netsh advfirewall firewall add rule name="Allow ICMPv4 Private" protocol=icmpv4:8,any dir=in action=allow profile=private
-```
+![Figure 14: ICMPv4 custom rule](images/Figure14_ICMPv4_custom_rule.png)
 
-2. SSH was tested locally on the laptop, then from the desktop:
+### Task 8: Verify SSH Access
 
-```powershell
-ssh -p 2222 <user>@127.0.0.1
-ssh -p 2222 <user>@192.168.1.205
-```
+Connected to `192.168.1.205` on port `2222` and confirmed the VM's address with `hostname -I`.
+
+![Figure 15: PuTTY session settings](images/Figure15_PuTTY_session_settings.png)
+
+![Figure 16: Successful SSH session](images/Figure16_Successful_SSH_session.png)
 
 ---
 
 ### Next Steps
 
-* Restrict SSH by source IP with UFW on the VM.
-* Evaluate Tailscale for access that does not depend on NAT forwarding.
+* Switch from password to key-based SSH authentication.
+* Restrict SSH by source IP with UFW.
+* Connect over Tailscale so access no longer depends on NAT forwarding.
 
 ---
 
